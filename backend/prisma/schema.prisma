@@ -1,9 +1,238 @@
+// =============================================================================
+// innovation-ranking — camada de dados
+//
+// Regras de negócio refletidas aqui (ver CLAUDE.md):
+// - score_events é um LEDGER IMUTÁVEL: um trigger (migration SQL) rejeita
+//   UPDATE e DELETE. Ajuste = novo MANUAL_ADJUSTMENT; estorno = novo REVERSAL.
+// - score_events.points é o SNAPSHOT do peso no momento do evento; alterar
+//   scoring_rules nunca recalcula eventos passados.
+// - Todo evento atualiza user_monthly_scores NA MESMA TRANSAÇÃO
+//   (padrão em prisma/lib/record-score-event.ts).
+// - Datas em UTC (timestamptz). O mês do agregado é (year, month) do
+//   occurred_at em UTC.
+// - Constraints que o Prisma não expressa (CHECKs, triggers) estão na
+//   migration SQL `*_init` e são descritas nos comentários abaixo.
+// =============================================================================
+
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
-  moduleFormat = "cjs"
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  moduleFormat    = "cjs"
+  /// partialIndexes: permite declarar no schema o índice único parcial de
+  /// score_events (idempotência de eventos automáticos) sem gerar drift nas
+  /// próximas migrations.
+  previewFeatures = ["partialIndexes"]
 }
 
 datasource db {
   provider = "postgresql"
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum IdeaStatus {
+  SUBMITTED
+  APPROVED_FOR_EVALUATION
+  IMPLEMENTED
+  REJECTED
+}
+
+/// Tipos de evento do ledger.
+/// Automáticos (gerados pelo ciclo da ideia, peso vindo de scoring_rules):
+///   IDEA_SUBMITTED, IDEA_APPROVED, IDEA_IMPLEMENTED.
+/// Manuais (ação administrativa, exigem justificativa e autor):
+///   MANUAL_ADJUSTMENT, REVERSAL.
+enum ScoreEventType {
+  IDEA_SUBMITTED
+  IDEA_APPROVED
+  IDEA_IMPLEMENTED
+  MANUAL_ADJUSTMENT
+  REVERSAL
+}
+
+enum AuditAction {
+  SCORE_ADJUSTMENT
+  SCORE_REVERSAL
+  SCORING_RULE_UPDATE
+  IDEA_STATUS_CHANGE
+}
+
+enum AuditTargetType {
+  USER
+  IDEA
+  SCORE_EVENT
+  SCORING_RULE
+}
+
+// -----------------------------------------------------------------------------
+// Models
+// -----------------------------------------------------------------------------
+
+/// Colaborador. email e name são DADOS PESSOAIS: nunca enviar ao LLM.
+model User {
+  id         Int      @id @default(autoincrement())
+  email      String   @unique
+  name       String
+  department String
+  role       UserRole @default(USER)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  ideas              Idea[]
+  scoreEvents        ScoreEvent[]       @relation("ScoreEventUser")
+  createdScoreEvents ScoreEvent[]       @relation("ScoreEventCreatedBy")
+  monthlyScores      UserMonthlyScore[]
+  auditLogs          AuditLog[]
+  updatedRules       ScoringRule[]
+
+  @@map("users")
+}
+
+/// Ação/ideia de inovação. As datas de cada etapa são preenchidas quando a
+/// ideia chega ao status correspondente (CHECK ideas_status_dates_chk garante
+/// coerência entre status e datas).
+model Idea {
+  id            Int        @id @default(autoincrement())
+  authorId      Int        @map("author_id")
+  title         String
+  description   String
+  status        IdeaStatus @default(SUBMITTED)
+  submittedAt   DateTime   @map("submitted_at") @db.Timestamptz(3)
+  approvedAt    DateTime?  @map("approved_at") @db.Timestamptz(3)
+  implementedAt DateTime?  @map("implemented_at") @db.Timestamptz(3)
+  rejectedAt    DateTime?  @map("rejected_at") @db.Timestamptz(3)
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  author      User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  scoreEvents ScoreEvent[]
+
+  /// Atende: "ideias de um colaborador" (área admin / perfil do usuário),
+  /// `WHERE author_id = $1 ORDER BY submitted_at DESC`. Também cobre a FK.
+  @@index([authorId, submittedAt(sort: Desc)], map: "ideas_author_id_submitted_at_idx")
+  @@map("ideas")
+}
+
+/// Peso configurável por tipo de evento automático (10 / 50 / 200 por padrão).
+/// CHECK: event_type só aceita tipos automáticos; points >= 0.
+/// Alterar um peso NÃO altera eventos já registrados (points é snapshot).
+model ScoringRule {
+  id          Int            @id @default(autoincrement())
+  eventType   ScoreEventType @unique @map("event_type")
+  points      Int
+  description String?
+  updatedById Int?           @map("updated_by_id")
+  createdAt   DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@map("scoring_rules")
+}
+
+/// LEDGER IMUTÁVEL de pontuação. Sem updated_at/deleted_at de propósito.
+/// Trigger score_events_immutable rejeita UPDATE e DELETE.
+/// CHECKs (migration SQL):
+/// - eventos automáticos exigem idea_id e points >= 0;
+/// - MANUAL_ADJUSTMENT/REVERSAL exigem created_by_id e justification (>= 10 chars);
+/// - MANUAL_ADJUSTMENT exige points <> 0;
+/// - reversed_event_id preenchido se e somente se event_type = REVERSAL.
+/// Trigger score_events_validate_reversal: o evento estornado deve ser do mesmo
+/// usuário, não pode ser outro REVERSAL e points = -points do original.
+model ScoreEvent {
+  id              Int            @id @default(autoincrement())
+  userId          Int            @map("user_id")
+  ideaId          Int?           @map("idea_id")
+  eventType       ScoreEventType @map("event_type")
+  /// Snapshot do peso no momento do evento (pode ser negativo em ajustes/estornos).
+  points          Int
+  /// Quando o fato ocorreu (define o mês do agregado, em UTC).
+  occurredAt      DateTime       @map("occurred_at") @db.Timestamptz(3)
+  justification   String?
+  createdById     Int?           @map("created_by_id")
+  /// Evento estornado (somente REVERSAL). UNIQUE: impede estorno duplo —
+  /// um evento só pode ser estornado uma vez (NULLs não conflitam).
+  reversedEventId Int?           @unique @map("reversed_event_id")
+  /// Quando o registro foi gravado (auditoria técnica).
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user          User        @relation("ScoreEventUser", fields: [userId], references: [id], onDelete: Restrict)
+  idea          Idea?       @relation(fields: [ideaId], references: [id], onDelete: Restrict)
+  createdBy     User?       @relation("ScoreEventCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  reversedEvent ScoreEvent? @relation("Reversal", fields: [reversedEventId], references: [id], onDelete: Restrict)
+  reversal      ScoreEvent? @relation("Reversal")
+
+  /// Idempotência de eventos automáticos: no máximo um IDEA_SUBMITTED,
+  /// IDEA_APPROVED e IDEA_IMPLEMENTED por ideia. Parcial porque ajustes e
+  /// estornos podem se repetir para a mesma ideia. Também atende
+  /// `WHERE idea_id = $1` (eventos de uma ideia) e cobre a FK idea_id.
+  /// O predicado está na forma normalizada pelo Postgres (pg_get_expr);
+  /// escrito como `IN (...)` o Prisma detectaria drift a cada migrate dev.
+  @@unique([ideaId, eventType], map: "score_events_idea_id_event_type_auto_key", where: raw("(event_type = ANY (ARRAY['IDEA_SUBMITTED'::\"ScoreEventType\", 'IDEA_APPROVED'::\"ScoreEventType\", 'IDEA_IMPLEMENTED'::\"ScoreEventType\"]))"))
+  /// Atende: extrato de pontos do usuário por período
+  /// `WHERE user_id = $1 AND occurred_at >= $2 AND occurred_at < $3 ORDER BY occurred_at`
+  /// (tela admin de controle por usuário). Também cobre a FK user_id.
+  @@index([userId, occurredAt], map: "score_events_user_id_occurred_at_idx")
+  /// Atende: varredura por período sem filtro de usuário
+  /// `WHERE occurred_at >= $1 AND occurred_at < $2` (eventos recentes no admin,
+  /// reconstrução/conferência do agregado mensal a partir do ledger).
+  @@index([occurredAt], map: "score_events_occurred_at_idx")
+  @@map("score_events")
+}
+
+/// Agregado pré-calculado por usuário e mês (UTC). Base da performance do
+/// ranking por período: mensal lê 1 linha por usuário; anual soma no máximo 12.
+/// Mantido de forma INCREMENTAL na mesma transação de cada evento
+/// (`total_points = total_points + points`). Nunca inserir totais diretamente.
+model UserMonthlyScore {
+  id          Int      @id @default(autoincrement())
+  userId      Int      @map("user_id")
+  /// Ano UTC do occurred_at dos eventos somados.
+  year        Int
+  /// Mês UTC (1-12) do occurred_at dos eventos somados. CHECK 1..12.
+  month       Int
+  totalPoints Int      @default(0) @map("total_points")
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  /// Alvo do upsert incremental (ON CONFLICT) e do histórico mensal de um
+  /// usuário `WHERE user_id = $1 [AND year = $2]`. Também cobre a FK.
+  @@unique([userId, year, month], map: "user_monthly_scores_user_id_year_month_key")
+  /// Atende o ranking mensal `WHERE year = $1 AND month = $2 ORDER BY total_points DESC`
+  /// (index scan já ordenado) e, pelo prefixo `year`, o ranking anual
+  /// `WHERE year = $1 GROUP BY user_id ORDER BY SUM(total_points) DESC`.
+  @@index([year, month, totalPoints(sort: Desc)], map: "user_monthly_scores_year_month_total_points_idx")
+  @@map("user_monthly_scores")
+}
+
+/// Registro de toda ação administrativa. Imutável (trigger audit_logs_immutable).
+/// CHECK: justification com no mínimo 10 caracteres (após trim).
+model AuditLog {
+  id            Int             @id @default(autoincrement())
+  actorId       Int             @map("actor_id")
+  action        AuditAction
+  targetType    AuditTargetType @map("target_type")
+  targetId      Int             @map("target_id")
+  justification String
+  /// Detalhes da ação (ex.: { scoreEventId, points, reversedEventId }).
+  payload       Json?
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User @relation(fields: [actorId], references: [id], onDelete: Restrict)
+
+  /// Atende: histórico administrativo de um alvo (ex.: ajustes de um usuário)
+  /// `WHERE target_type = $1 AND target_id = $2 ORDER BY created_at DESC`.
+  @@index([targetType, targetId, createdAt(sort: Desc)], map: "audit_logs_target_type_target_id_created_at_idx")
+  /// Atende: listagem paginada do log de auditoria no admin
+  /// `ORDER BY created_at DESC LIMIT $1`.
+  @@index([createdAt(sort: Desc)], map: "audit_logs_created_at_idx")
+  @@map("audit_logs")
 }

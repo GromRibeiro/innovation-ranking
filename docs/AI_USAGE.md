@@ -77,3 +77,27 @@ produzir → revisar → corrigir → revisar, com rastro de cada decisão.
   qualidade. Nenhum código de aplicação nem teste.
 - **Correção humana:** _a preencher após revisão._
 - **Cobertura de testes:** não se aplica (ainda não há código).
+
+### Fase 1 — Camada de dados (db-architect)
+- **Pedido:** schema Prisma com users, ideas, scoring_rules, score_events,
+  user_monthly_scores e audit_logs; índices do agregado e do ledger; unicidade
+  parcial `(idea_id, event_type)` para eventos automáticos; seed com 30 usuários em
+  5 departamentos + 1 admin, ~150 ideias em 12 meses, ajustes e estornos
+  justificados, com o agregado populado pela lógica transacional; query de
+  conferência ledger × agregado.
+- **Gerado:**
+  - schema e migration inicial, com os CHECKs de negócio;
+  - triggers que bloqueiam UPDATE e DELETE em `score_events` e `audit_logs`, e trigger de validação de estorno;
+  - UNIQUE em `reversed_event_id` contra estorno duplo;
+  - seed determinístico (PRNG seed 42, data de referência 2026-09-28);
+  - `recordScoreEvent` (evento + upsert atômico do agregado + auditoria na mesma transação);
+  - factories para testes de integração e queries de conferência em `backend/prisma/sql/`.
+- **Resultado verificado:**
+  - 276 eventos no ledger somando 11230 pontos;
+  - 131 linhas no agregado somando 11230;
+  - a query de divergências retorna 0 linhas;
+  - UPDATE e DELETE no ledger, evento duplicado e estorno duplo são rejeitados pelo banco;
+  - o seed é idêntico em 3 execuções.
+- **Correção humana:** _a preencher após revisão._
+- **Cobertura de testes:** não se aplica (apenas o teste padrão do scaffold; a
+  infraestrutura de testes será configurada pelo test-engineer).
