@@ -23,6 +23,8 @@
  * testes sejam determinísticos; passe `occurredAt` para testar "mês atual".
  */
 import {
+  IdeaAiStatus,
+  IdeaCategory,
   IdeaStatus,
   ScoreEventType,
   UserRole,
@@ -141,13 +143,48 @@ export type CreateIdeaInput = Partial<
     | 'approvedAt'
     | 'implementedAt'
     | 'rejectedAt'
+    | 'aiStatus'
+    | 'category'
+    | 'summary'
+    | 'aiProvider'
+    | 'aiProcessedAt'
   >
 >;
+
+/**
+ * Campos de IA coerentes com ideas_ai_state_chk para o `aiStatus` pedido.
+ * Overrides explícitos (inclusive `null`) prevalecem, o que permite montar
+ * estados inválidos de propósito para testar o CHECK.
+ */
+function aiFieldsFor(overrides: CreateIdeaInput, processedDefault: Date) {
+  const aiStatus = overrides.aiStatus ?? IdeaAiStatus.PENDING;
+  const completed = aiStatus === IdeaAiStatus.COMPLETED;
+  const pick = <K extends 'category' | 'summary' | 'aiProvider' | 'aiProcessedAt'>(
+    key: K,
+    fallback: Idea[K],
+  ): Idea[K] => (overrides[key] !== undefined ? (overrides[key] as Idea[K]) : fallback);
+  return {
+    aiStatus,
+    category: pick('category', completed ? IdeaCategory.OTHER : null),
+    summary: pick('summary', completed ? 'Resumo gerado pela factory de testes.' : null),
+    aiProvider: pick('aiProvider', aiStatus === IdeaAiStatus.PENDING ? null : 'heuristic'),
+    aiProcessedAt: pick(
+      'aiProcessedAt',
+      aiStatus === IdeaAiStatus.PENDING ? null : processedDefault,
+    ),
+  };
+}
 
 /**
  * Cria só a ideia (sem eventos). As datas das etapas são preenchidas
  * automaticamente de acordo com o status para satisfazer o CHECK
  * ideas_status_dates_chk. Se `authorId` não for informado, cria um usuário.
+ *
+ * Classificação por IA: padrão `aiStatus = PENDING` (campos de IA nulos),
+ * como a API cria. Com `aiStatus: COMPLETED` os demais campos recebem
+ * defaults (category OTHER, summary fixo, provider 'heuristic',
+ * aiProcessedAt = submittedAt); com `FAILED`, category/summary nulos,
+ * provider 'heuristic' e aiProcessedAt = submittedAt. Todos sobrescrevíveis.
  */
 export async function createIdea(
   prisma: PrismaClient,
@@ -176,6 +213,7 @@ export async function createIdea(
       rejectedAt:
         overrides.rejectedAt ??
         (status === IdeaStatus.REJECTED ? submittedAt : null),
+      ...aiFieldsFor(overrides, submittedAt),
       createdAt: submittedAt,
     },
   });
