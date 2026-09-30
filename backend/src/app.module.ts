@@ -1,21 +1,29 @@
 import { Module } from '@nestjs/common';
-import { createObserveModule } from '@nestjs/observe';
-import { AppController } from './app.controller';
-import { AppService } from './app.service';
-
-export const { ObserveModule, ObserveInstrument } = createObserveModule();
+import { ConfigModule } from '@nestjs/config';
+import { AdminModule } from './admin/admin.module';
+import { AuthModule } from './auth/auth.module';
+import { CommonModule } from './common/common.module';
+import { EventsModule } from './events/events.module';
+import { HealthModule } from './health/health.module';
+import { IdeasModule } from './ideas/ideas.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { RankingModule } from './ranking/ranking.module';
+import { ScoringModule } from './scoring/scoring.module';
+import { UsersModule } from './users/users.module';
 
 @Module({
   imports: [
-    // Distributed tracing, auto-correlated logs, request/job metrics, error
-    // telemetry, alarms, and more — out of the box. Sign up at https://observe.nestjs.com
-    ObserveModule.forRoot({
-      appKey: 'YOUR_APP_KEY',
-      appSecret: 'YOUR_APP_SECRET',
-      serviceId: 'backend',
-    }),
+    ConfigModule.forRoot({ isGlobal: true }),
+    CommonModule,
+    PrismaModule,
+    HealthModule,
+    AuthModule,
+    ScoringModule,
+    EventsModule,
+    IdeasModule,
+    RankingModule,
+    UsersModule,
+    AdminModule,
   ],
-  controllers: [AppController],
-  providers: [AppService],
 })
 export class AppModule {}
