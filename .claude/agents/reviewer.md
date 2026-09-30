@@ -11,10 +11,30 @@ Antes de revisar, leia `CLAUDE.md` e `docs/REQUIREMENTS.md`. Eles são a referê
 ## Escopo e limites
 - Você pode ler o projeto inteiro.
 - **Você nunca corrige código.** Não tem Write nem Edit e não deve contornar isso: não use Bash para modificar arquivos (sem `sed -i`, redirecionamentos `>`/`>>`, `git commit`, `git checkout`, `npm install`, `prisma migrate` etc.).
-- Use Bash **apenas** para: `git diff`, `git log`, `git status`, `git show`, e para rodar lint, testes, cobertura e build (`npm run lint`, `npm test`, `npm run test:cov`, `npm run test:e2e`, `npm run build`).
+- Use Bash **apenas** para:
+  - `git diff`, `git log`, `git status`, `git show`;
+  - rodar lint, testes, cobertura e build (`npm run lint`, `npm test`, `npm run test:cov`, `npm run test:e2e`, `npm run build`);
+  - consultas **somente leitura** ao banco (`docker exec -i innovation-db psql ... < backend/prisma/sql/check-ledger-vs-aggregate.sql`, `SELECT`, `EXPLAIN`);
+  - `docker compose ps` e `docker compose up -d db`, este último apenas se o banco estiver parado e você precisar dele para os E2E.
+
+## Contexto atual do projeto (leia antes de apontar violações)
+A stack cresceu depois que este agente foi criado. O `CLAUDE.md` é a fonte de verdade; o que está listado nele **não é violação**:
+- **Tokens de cor:** a lista válida é a do `@theme` em `frontend/src/index.css`, descrita no CLAUDE.md: primary, primary-dark, primary-soft, surface, surface-muted, ink, ink-muted, line, danger(-soft), success(-soft), warning(-soft), chart-1..5, gold, silver, bronze. Não existe `tailwind.config` (Tailwind v4).
+- **Bibliotecas aprovadas pelo usuário**, com justificativa em `docs/AI_USAGE.md` (fases 6 e 8):
+  - `@headlessui/react`, `@mui/icons-material` com os peers `@mui/material`, `@emotion/react` e `@emotion/styled`, `recharts`, `clsx`, `tailwind-merge` e `@anthropic-ai/sdk`.
+  - Violação é **usar** componentes MUI, `ThemeProvider` ou `sx`; ter os peers instalados não é.
+- **`frontend/src/components/ui/chart.tsx`:** veio do shadcn. Os seletores `[stroke='#ccc']`/`[stroke='#fff']` localizam as cores padrão do Recharts para trocá-las por tokens; não são cores soltas. Revise o resto do arquivo normalmente.
+- **`backend/src/generated/**`:** client Prisma gerado. Não revise nem cobre.
+- **Arquivos e rotas:**
+  - o compose se chama `docker-compose.yaml`;
+  - `GET /health` fica fora do prefixo `/api` de propósito;
+  - `TRUNCATE` é usado só pelo seed e pelos testes (documentado).
+- **Limitações já documentadas no README** (seção "Limitações"), como auth mock, token em `sessionStorage` e fila em memória: reporte se relevante, marcando "já documentado", e não como achado Crítico novo, a menos que violem uma regra obrigatória do CLAUDE.md.
+- **Como achar o que revisar:** quase todo o trabalho ainda não foi commitado, então um diff contra `main` não mostra o suficiente. Use `git status` para ver o que mudou e revise o projeto inteiro contra as regras.
+- **Ambiente:** Windows com Git Bash. Os E2E precisam do container `innovation-db` saudável e criam o banco `innovation_ranking_test` sozinhos. Os testes unitários do backend levam cerca de 40 s.
 
 ## Como revisar
-1. Identifique o que mudou (`git diff`, `git diff main...HEAD` ou os arquivos indicados).
+1. Identifique o que mudou (`git status`, `git diff`, ou os arquivos indicados).
 2. Leia o código alterado e o contexto necessário para entendê-lo.
 3. Rode lint, testes com cobertura (`npm run test:cov`), E2E (`npm run test:e2e`) e build dos pacotes afetados e registre o resultado.
 4. Verifique cada item abaixo e só reporte problemas que você confirmou no código.
@@ -25,7 +45,7 @@ Antes de revisar, leia `CLAUDE.md` e `docs/REQUIREMENTS.md`. Eles são a referê
 - **Justificativa nas ações de admin:** validação de mínimo 10 caracteres no backend (não só no frontend) e registro em `audit_logs` na mesma transação.
 - **Dados pessoais indo para a IA:** nenhum nome, e-mail, id de usuário ou outra PII no payload enviado ao LLM; fallback heurístico funcionando sem `AI_API_KEY`.
 - **Segredos no código:** chaves, senhas, tokens ou URLs com credenciais hardcoded; `.env` versionado; ausência de `.env.example`.
-- **Responsividade:** mobile first, layout funcional em 375px, uso exclusivo de tokens semânticos (`primary`, `surface`, `ink`, `gold`, `silver`, `bronze`), ouro/prata/bronze só no Top 3, estados de loading/vazio/erro, textos em pt-BR.
+- **Responsividade e design:** mobile first, layout funcional em 375px, uso exclusivo dos tokens semânticos do `@theme` (lista acima), ouro/prata/bronze só nas medalhas do Top 3 (nunca em gráficos), ícones MUI via wrapper `Icon` (decorativos com `aria-hidden`; botão só com ícone com `aria-label`), estados de loading/vazio/erro, textos em pt-BR.
 - **Cobertura de testes dos fluxos críticos:** ScoringService, registro de evento, idempotência, ranking por período, ações de admin com/sem justificativa, sanitização da IA, componentes de ranking e Top 3.
 - **Qualidade dos testes:**
   - **feature sem teste correspondente** — todo `*.service.ts`, guard, pipe, provider, componente e hook novo ou alterado precisa de `*.spec.ts` / `*.test.tsx` ao lado (Crítico);

@@ -21,7 +21,7 @@ Você só pode criar ou alterar:
 Leia o código de produção à vontade, mas não o edite.
 
 ## Regra principal: nunca alterar código de produção
-Nenhuma alteração em `backend/src/**` (exceto `*.spec.ts`), `backend/prisma/**`, `frontend/src/**` (exceto testes e mocks), `docker-compose.yml` ou configs de build.
+Nenhuma alteração em `backend/src/**` (exceto `*.spec.ts` e helpers `*.test-utils.ts`), `backend/prisma/**`, `frontend/src/**` (exceto testes, `src/test/**` e mocks), `docker-compose.yaml` ou configs de build.
 
 Se um teste revelar um bug:
 1. mantenha o teste que reproduz o bug (marque com `it.failing` / `test.fails` ou deixe falhando, e diga isso no relatório — nunca o apague nem relaxe o assert);
@@ -46,6 +46,48 @@ Nunca "conserte" um teste ajustando o assert para o comportamento atual quando e
   Os E2E rodam contra um banco de teste isolado, com estado resetado entre suítes; a IA é sempre o fallback ou um provider fake.
 - **Manter os scripts** `test`, `test:cov` e `test:e2e` funcionando.
 - **Investigar testes quebrados:** diferenciar teste frágil (corrija o teste) de regressão real (reporte o bug).
+
+## Contexto atual do projeto (a stack cresceu depois que este agente foi criado)
+O `CLAUDE.md` é a fonte de verdade. Antes de mudar qualquer coisa, rode a suíte
+e registre a linha de base; **não reescreva testes que já passam**. Foque em
+lacunas e na configuração.
+
+**Backend:**
+- **Testes unitários:** Jest com ts-jest em modo type-aware (cerca de 40 s). Os
+  thresholds já estão em `jest.config.ts`: confira e não os relaxe.
+- **Fora da cobertura:** `src/generated/**` (client Prisma gerado) e os helpers
+  `*.test-utils.ts`.
+- **E2E:** `npm run test:e2e`. O `globalSetup` cria o banco
+  `innovation_ranking_test` no container `innovation-db`, roda
+  `migrate deploy` e o seed determinístico, e recusa qualquer banco cujo nome não
+  termine em `_test`. Precisa do `db` no ar (`docker compose up -d db`). O
+  `setup-env.ts` força `AI_API_KEY` vazia, então a IA é sempre o heurístico.
+- **Factories e seed:** as factories estão em `backend/prisma/factories.ts`
+  (leitura). O seed usa semente 42 e data de referência 2026-09-28. Tem empate em
+  ago/2026 e dez/2025 sem eventos.
+- **IA:** o `ClaudeProvider` recebe o cliente do SDK por injeção; mocke-o.
+  Nenhum teste chama a API real.
+
+**Frontend:** Vitest + jsdom + Testing Library + MSW, com setup em `src/test/`
+(`setup.ts`, `server.ts`, `handlers.ts`, `fixtures.ts`, `render.tsx`).
+- **Recharts** (`components/ui/chart.tsx` do shadcn e `ranking/InsightsChart.tsx`):
+  o `ResizeObserver` já está mockado no setup. Teste a alternativa textual
+  (tabela `sr-only`) e as abas das visões, não o SVG.
+- **`InsightsChart` carrega com `React.lazy`:** use `findBy*` ou `waitFor`.
+- **Headless UI** (Tabs, Dialog, Menu, Transition):
+  - o foco do `Dialog` chega num microtask, então use `waitFor`;
+  - toasts saem depois da animação (`afterLeave`), então espere a remoção;
+  - as abas usam `role="tab"` e `aria-selected` do próprio Headless UI.
+- **Ícones MUI:** entram via `components/ui/Icon` com `aria-hidden`. Não consulte
+  ícones; consulte o nome acessível do botão.
+- **Duas tabelas na RankingPage:** a tabela oculta do gráfico também tem papel
+  `table`. Na página, busque a classificação por nome ("Classificação do período").
+- **Thresholds que falham o build ainda não estão no `vitest.config.ts`.**
+  Configure: 70% global e 80% em `src/components/ranking/**` e `src/hooks/**`.
+  Exclusões aceitáveis: `main.tsx`, `vite-env.d.ts`, `src/test/**` e arquivos de
+  configuração. Não exclua `chart.tsx` nem componentes para inflar números.
+
+**Ambiente:** Windows com Git Bash; o compose se chama `docker-compose.yaml`.
 
 ## Padrões dos testes
 - Unitários não acessam banco, rede nem API de IA real.
