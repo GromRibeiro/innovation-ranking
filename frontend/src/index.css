@@ -1,11 +1,35 @@
 @import "tailwindcss";
 
+/*
+ * Tokens semânticos do design system. Componentes usam SOMENTE estas cores
+ * (bg-primary, text-ink, border-line...). Nada de cores soltas.
+ * gold / silver / bronze: exclusivas das medalhas do Top 3 (Podium).
+ */
 @theme {
-  --color-primary: #2563eb;        /* blue-600 */
-  --color-primary-dark: #1e3a8a;   /* blue-900 */
-  --color-surface: #ffffff;
-  --color-ink: #0a0a0a;
-  --color-ink-muted: #525252;
+  --color-primary: #2563eb;        /* blue-600: ações, destaques, header */
+  --color-primary-dark: #1e3a8a;   /* blue-900: hover, bordas do header */
+  --color-primary-soft: #eff6ff;   /* blue-50: fundo de aba ativa / destaque leve */
+  --color-surface: #ffffff;        /* fundo */
+  --color-surface-muted: #f5f5f5;  /* neutral-100: cartões, skeletons */
+  --color-line: #e5e5e5;           /* neutral-200: bordas e divisórias */
+  --color-ink: #171717;            /* neutral-900: texto principal */
+  --color-ink-muted: #525252;      /* neutral-600: texto secundário (contraste 7.8:1) */
+  --color-danger: #b91c1c;         /* red-700: mensagens de erro */
+  --color-danger-soft: #fef2f2;    /* red-50: fundo de avisos de erro / badge "Rejeitada" */
+  --color-success: #15803d;        /* green-700: confirmações (contraste 5.0:1 no branco) */
+  --color-success-soft: #f0fdf4;   /* green-50: fundo de avisos de sucesso / badge "Implementada" */
+  --color-warning-soft: #fffbeb;   /* amber-50: fundo de avisos informativos (texto em ink) */
+  --color-warning: #92400e;        /* amber-800: borda/ícone de avisos (contraste 7:1) */
+  /*
+   * Paleta dos gráficos (shadcn/ui chart): azuis da primária e neutros.
+   * Ouro/prata/bronze NÃO entram nos gráficos. Contraste >= 3:1 no branco
+   * (objetos gráficos, WCAG 1.4.11), exceto chart-5 (neutro de apoio).
+   */
+  --color-chart-1: #2563eb;        /* = primary (blue-600): série principal */
+  --color-chart-2: #1e3a8a;        /* = primary-dark (blue-900): série de destaque */
+  --color-chart-3: #3b82f6;        /* blue-500: série secundária */
+  --color-chart-4: #525252;        /* = ink-muted (neutral-600): valores negativos */
+  --color-chart-5: #a3a3a3;        /* neutral-400: período anterior / referência */
   --color-gold: #d4a017;
   --color-silver: #a8a9ad;
   --color-bronze: #cd7f32;

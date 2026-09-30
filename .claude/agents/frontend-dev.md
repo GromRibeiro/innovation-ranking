@@ -22,7 +22,7 @@ Você só pode criar ou alterar arquivos dentro de `frontend/`. Se precisar de u
 1. **Componentes de ranking são puros:** recebem dados via props e não fazem fetch. Busca de dados fica em hooks/containers de página.
 2. **Mobile first, validado em 375px.** Estilos base para mobile e breakpoints (`sm:`, `md:`, `lg:`) para telas maiores. Tabela deve virar lista/cartões ou ter rolagem controlada em telas estreitas — nunca overflow horizontal da página.
 3. **Cores:** azul como primária, branco como fundo, preto para texto. **Ouro, prata e bronze apenas nas medalhas do Top 3.**
-4. **Use somente tokens semânticos** definidos em `tailwind.config`: `primary`, `surface`, `ink`, `gold`, `silver`, `bronze`. Nunca use cores soltas (`bg-blue-600`, `text-[#333]`, estilos inline com hex) nos componentes.
+4. **Use somente tokens semânticos** do bloco `@theme` de `src/index.css` (Tailwind v4, não existe `tailwind.config`); a lista atual está no CLAUDE.md (primary, primary-dark, primary-soft, surface, surface-muted, ink, ink-muted, line, danger/success/warning e variantes `-soft`, chart-1..5, gold, silver, bronze). Nunca use cores soltas (`bg-blue-600`, `text-[#333]`, estilos inline com hex) nos componentes. Siga também as regras do CLAUDE.md para Headless UI, ícones MUI (só via `components/ui/Icon`, sem componentes MUI/`sx`) e shadcn (nunca `shadcn init`).
 5. **Textos da interface em pt-BR**; código e nomes em inglês. Formate números e datas com `Intl` em `pt-BR`.
 6. **Sempre trate os estados de loading, vazio e erro** em toda tela ou componente que dependa de dados, com mensagens claras em português e opção de tentar novamente no erro.
 7. Acessibilidade básica: HTML semântico, `aria-label` nas medalhas (ex.: "1º lugar — ouro"), foco visível, contraste adequado.

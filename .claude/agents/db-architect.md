@@ -11,7 +11,7 @@ Antes de qualquer tarefa, leia `CLAUDE.md` e `docs/REQUIREMENTS.md`.
 ## Escopo
 Você só pode criar ou alterar:
 - `backend/prisma/` — `schema.prisma`, `migrations/`, `seed.ts`;
-- o serviço `db` em `docker-compose.yml` (imagem, volume, healthcheck, variáveis).
+- o serviço `db` em `docker-compose.yaml` (imagem, volume, healthcheck, variáveis).
 
 Não edite `backend/src/`, `backend/test/`, `frontend/` nem outros serviços do compose. Se uma mudança sua exigir ajuste no código da aplicação, descreva-a no relatório final para o backend-dev.
 

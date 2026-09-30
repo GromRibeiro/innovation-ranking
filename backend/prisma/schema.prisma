@@ -57,6 +57,25 @@ enum ScoreEventType {
   REVERSAL
 }
 
+/// Categoria de inovação atribuída pela classificação de IA (ou heurística).
+/// Rótulos pt-BR ficam no app: Processo, Produto, Custo, Sustentabilidade, Outro.
+enum IdeaCategory {
+  PROCESS
+  PRODUCT
+  COST
+  SUSTAINABILITY
+  OTHER
+}
+
+/// Estado da classificação assíncrona da ideia (categoria + resumo).
+/// A ideia é criada em PENDING; o processamento assíncrono a leva a
+/// COMPLETED ou FAILED. Coerência garantida pelo CHECK ideas_ai_state_chk.
+enum IdeaAiStatus {
+  PENDING
+  COMPLETED
+  FAILED
+}
+
 enum AuditAction {
   SCORE_ADJUSTMENT
   SCORE_REVERSAL
@@ -111,12 +130,37 @@ model Idea {
   createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  // --- Classificação por IA (assíncrona; ver CHECK ideas_ai_state_chk) ---
+  // PENDING:   category, summary, ai_provider e ai_processed_at NULOS.
+  // COMPLETED: category, summary, ai_provider e ai_processed_at PREENCHIDOS.
+  // FAILED:    category e summary NULOS; ai_processed_at PREENCHIDO (momento
+  //            da última tentativa); ai_provider opcional (último provider
+  //            tentado, se conhecido).
+  // Somente title/description são enviados ao LLM — nunca dados do autor.
+  /// Categoria classificada; nula enquanto não classificada (PENDING/FAILED).
+  category      IdeaCategory?
+  /// Resumo de uma linha. CHECK: 1..280 caracteres, sem quebra de linha.
+  summary       String?
+  aiStatus      IdeaAiStatus @default(PENDING) @map("ai_status")
+  /// Quem classificou (ex.: "claude", "heuristic"). CHECK: minúsculas,
+  /// [a-z0-9_-], até 32 caracteres. Texto (e não enum) para trocar/adicionar
+  /// providers sem migration.
+  aiProvider    String?      @map("ai_provider")
+  /// Quando a classificação terminou (COMPLETED) ou falhou (FAILED), em UTC.
+  aiProcessedAt DateTime?    @map("ai_processed_at") @db.Timestamptz(3)
+
   author      User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
   scoreEvents ScoreEvent[]
 
   /// Atende: "ideias de um colaborador" (área admin / perfil do usuário),
   /// `WHERE author_id = $1 ORDER BY submitted_at DESC`. Também cobre a FK.
   @@index([authorId, submittedAt(sort: Desc)], map: "ideas_author_id_submitted_at_idx")
+  /// Atende: varredura de reprocessamento das classificações pendentes (ex.:
+  /// no boot da API, para ideias cuja classificação assíncrona se perdeu num
+  /// restart) `WHERE ai_status = 'PENDING' ORDER BY created_at LIMIT $1`.
+  /// Parcial: só contém as poucas ideias pendentes, custo de escrita ~zero.
+  /// Predicado na forma normalizada pelo Postgres para não gerar drift.
+  @@index([createdAt], map: "ideas_ai_status_pending_created_at_idx", where: raw("(ai_status = 'PENDING'::\"IdeaAiStatus\")"))
   @@map("ideas")
 }
 

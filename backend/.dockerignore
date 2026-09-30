@@ -1,4 +1,9 @@
 node_modules
 dist
-.env
 coverage
+.env
+.env.*
+!.env.example
+*.tsbuildinfo
+src/generated
+.claude

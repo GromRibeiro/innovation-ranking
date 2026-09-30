@@ -15,11 +15,20 @@
  *     padrão), fechado por um ajuste manual auditado;
  *   * estornos já registrados (inclusive de um ajuste manual);
  *   * 2 colaboradores recém-contratados sem nenhuma pontuação.
+ * - Classificação por IA SEM IA: a categoria vem do tema (template) da ideia e
+ *   o resumo é uma frase curta derivada do título, com ai_provider='heuristic'.
+ *   As 3 ideias mais recentes ficam PENDING e a 4ª mais recente FAILED (estados
+ *   de UI/testes). Títulos e descrições não contêm nomes nem e-mails: são o
+ *   único conteúdo enviado ao LLM em runtime.
+ * - Nenhum sorteio novo foi adicionado para a classificação: a sequência do
+ *   PRNG (e, portanto, usuários, ideias, eventos e ranking) não muda.
  * - user_monthly_scores é preenchido SOMENTE via recordScoreEventInTransaction
  *   (evento + upsert incremental na mesma transação). Nenhum total é inserido
  *   diretamente.
  */
 import {
+  IdeaAiStatus,
+  IdeaCategory,
   IdeaStatus,
   ScoreEventType,
   UserRole,
@@ -70,13 +79,39 @@ const IDEA_ACTIONS = [
   'Automatizar', 'Digitalizar', 'Simplificar', 'Padronizar', 'Integrar',
   'Reduzir o tempo de', 'Criar indicadores para', 'Reformular',
 ];
-const IDEA_SUBJECTS = [
-  'o onboarding de novos colaboradores', 'a aprovação de despesas',
-  'o controle de estoque', 'o atendimento ao cliente', 'a gestão de contratos',
-  'o fechamento contábil', 'a triagem de chamados de TI', 'a coleta de feedback',
-  'o inventário de equipamentos', 'o planejamento de férias',
-  'a emissão de propostas comerciais', 'a comunicação interna',
+/**
+ * Temas das ideias com a categoria "verdadeira" do template (usada como
+ * classificação heurística no seed). Mantenha 12 itens: o tamanho da lista
+ * entra no sorteio e alterá-lo mudaria todos os dados gerados.
+ */
+const IDEA_SUBJECTS: readonly { text: string; category: IdeaCategory }[] = [
+  { text: 'o onboarding de novos colaboradores', category: IdeaCategory.PROCESS },
+  { text: 'a aprovação de despesas', category: IdeaCategory.COST },
+  { text: 'o controle de estoque', category: IdeaCategory.COST },
+  { text: 'o atendimento ao cliente', category: IdeaCategory.PRODUCT },
+  { text: 'a gestão de contratos', category: IdeaCategory.PROCESS },
+  { text: 'o consumo de energia dos escritórios', category: IdeaCategory.SUSTAINABILITY },
+  { text: 'a triagem de chamados de TI', category: IdeaCategory.PROCESS },
+  { text: 'a coleta de feedback dos clientes', category: IdeaCategory.PRODUCT },
+  { text: 'o descarte de equipamentos eletrônicos', category: IdeaCategory.SUSTAINABILITY },
+  { text: 'o planejamento de férias', category: IdeaCategory.OTHER },
+  { text: 'a emissão de propostas comerciais', category: IdeaCategory.PRODUCT },
+  { text: 'a comunicação interna', category: IdeaCategory.OTHER },
 ];
+
+/** Prefixo do resumo heurístico por categoria. */
+const SUMMARY_PREFIX: Record<IdeaCategory, string> = {
+  PROCESS: 'Melhoria de processo',
+  PRODUCT: 'Melhoria de produto ou serviço',
+  COST: 'Redução de custos',
+  SUSTAINABILITY: 'Iniciativa de sustentabilidade',
+  OTHER: 'Iniciativa interna',
+};
+
+/** Ideias mais recentes deixadas sem classificação (estados de UI/testes). */
+const AI_PENDING_RECENT = 3;
+const AI_FAILED_RECENT = 1;
+const AI_PROVIDER_SEED = 'heuristic';
 const IDEA_MEANS = [
   'com chatbot interno', 'via RPA', 'com painel em tempo real',
   'usando formulários digitais', 'com integração ao ERP',
@@ -174,6 +209,8 @@ interface PlannedIdea {
   approvedAt: Date | null;
   implementedAt: Date | null;
   rejectedAt: Date | null;
+  category: IdeaCategory;
+  summary: string;
 }
 
 interface PlannedEvent {
@@ -185,6 +222,20 @@ interface PlannedEvent {
   occurredAt: Date;
   justification: string | null;
   reversedEventKey: number | null;
+}
+
+/** Contrai preposição + artigo ("de o" -> "do", "de a" -> "da"). */
+function contract(value: string): string {
+  return value.replace(/\bde o /g, 'do ').replace(/\bde a /g, 'da ');
+}
+
+function lowerFirst(value: string): string {
+  return value.charAt(0).toLowerCase() + value.slice(1);
+}
+
+/** Resumo de uma linha derivado do título (sem IA, determinístico). */
+function heuristicSummary(category: IdeaCategory, title: string): string {
+  return `${SUMMARY_PREFIX[category]}: ${lowerFirst(title)}.`;
 }
 
 function stripAccents(value: string): string {
@@ -305,10 +356,15 @@ function planIdeas(rng: SeededRandom, users: PlannedUser[]): PlannedIdea[] {
     const action = rng.pick(IDEA_ACTIONS);
     const subject = rng.pick(IDEA_SUBJECTS);
     const means = rng.pick(IDEA_MEANS);
+    const title = contract(`${action} ${subject.text} ${means}`);
     drafts.push({
       authorKey: author.key,
-      title: `${action} ${subject} ${means}`,
-      description: `Proposta para ${action.toLowerCase()} ${subject} ${means}, reduzindo retrabalho e tempo de resposta da área de ${author.department}.`,
+      title,
+      description: contract(
+        `Proposta para ${action.toLowerCase()} ${subject.text} ${means}, reduzindo retrabalho e tempo de resposta da área de ${author.department}.`,
+      ),
+      category: subject.category,
+      summary: heuristicSummary(subject.category, title),
       status,
       submittedAt,
       approvedAt,
@@ -458,6 +514,45 @@ function planEvents(
   return events;
 }
 
+/**
+ * Estado da classificação de uma ideia no seed (respeita ideas_ai_state_chk):
+ * - as AI_PENDING_RECENT mais recentes: PENDING (tudo nulo);
+ * - a(s) AI_FAILED_RECENT seguinte(s): FAILED (sem categoria/resumo, com
+ *   ai_processed_at da tentativa e o provider tentado);
+ * - demais: COMPLETED pela heurística, processada minutos após o envio.
+ */
+function aiStateFor(idea: PlannedIdea, total: number) {
+  const fromNewest = total - 1 - idea.key;
+  const processedAt = new Date(
+    idea.submittedAt.getTime() + (1 + (idea.key % 5)) * 60_000,
+  );
+  if (fromNewest < AI_PENDING_RECENT) {
+    return {
+      aiStatus: IdeaAiStatus.PENDING,
+      category: null,
+      summary: null,
+      aiProvider: null,
+      aiProcessedAt: null,
+    };
+  }
+  if (fromNewest < AI_PENDING_RECENT + AI_FAILED_RECENT) {
+    return {
+      aiStatus: IdeaAiStatus.FAILED,
+      category: null,
+      summary: null,
+      aiProvider: AI_PROVIDER_SEED,
+      aiProcessedAt: processedAt,
+    };
+  }
+  return {
+    aiStatus: IdeaAiStatus.COMPLETED,
+    category: idea.category,
+    summary: idea.summary,
+    aiProvider: AI_PROVIDER_SEED,
+    aiProcessedAt: processedAt,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Persistência
 // ---------------------------------------------------------------------------
@@ -511,11 +606,12 @@ async function main(prisma: PrismaClient): Promise<void> {
     });
   }
 
-  // Ideias no estado final.
+  // Ideias no estado final, com a classificação (ver aiStateFor).
   const ideaIds = new Map<number, number>();
   for (const i of ideas) {
     const lastChange =
       i.implementedAt ?? i.rejectedAt ?? i.approvedAt ?? i.submittedAt;
+    const ai = aiStateFor(i, ideas.length);
     const created = await prisma.idea.create({
       data: {
         authorId: userIds.get(i.authorKey)!,
@@ -526,6 +622,7 @@ async function main(prisma: PrismaClient): Promise<void> {
         approvedAt: i.approvedAt,
         implementedAt: i.implementedAt,
         rejectedAt: i.rejectedAt,
+        ...ai,
         createdAt: i.submittedAt,
         updatedAt: lastChange,
       },
@@ -568,7 +665,7 @@ async function main(prisma: PrismaClient): Promise<void> {
 }
 
 async function printSummary(prisma: PrismaClient): Promise<void> {
-  const [users, ideasByStatus, eventsByType, monthlyRows, audits] =
+  const [users, ideasByStatus, eventsByType, monthlyRows, audits, ideasByAi] =
     await Promise.all([
       prisma.user.groupBy({ by: ['role'], _count: true, orderBy: { role: 'asc' } }),
       prisma.idea.groupBy({ by: ['status'], _count: true, orderBy: { status: 'asc' } }),
@@ -580,6 +677,11 @@ async function printSummary(prisma: PrismaClient): Promise<void> {
       }),
       prisma.userMonthlyScore.count(),
       prisma.auditLog.count(),
+      prisma.idea.groupBy({
+        by: ['aiStatus', 'category'],
+        _count: true,
+        orderBy: [{ aiStatus: 'asc' }, { category: 'asc' }],
+      }),
     ]);
   console.log('users:', users.map((u) => `${u.role}=${u._count}`).join(' '));
   console.log('ideas:', ideasByStatus.map((i) => `${i.status}=${i._count}`).join(' '));
@@ -590,6 +692,12 @@ async function printSummary(prisma: PrismaClient): Promise<void> {
       .join(' '),
   );
   console.log(`user_monthly_scores: ${monthlyRows} linhas; audit_logs: ${audits}`);
+  console.log(
+    'ideas (ai):',
+    ideasByAi
+      .map((i) => `${i.aiStatus}/${i.category ?? '-'}=${i._count}`)
+      .join(' '),
+  );
   console.log(
     `Mês sem eventos: ${EMPTY_MONTH_START.toISOString().slice(0, 7)}; mês com empate no 1º lugar: ${TIE_MONTH.year}-${String(TIE_MONTH.month).padStart(2, '0')}`,
   );

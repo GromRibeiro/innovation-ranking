@@ -1,10 +1,14 @@
+import { ConsoleLogger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module';
+import { AppModule } from './app.module';
+import { configureApp } from './app.setup';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
-    instrument: ObserveInstrument,
+    // Logs estruturados (uma linha JSON por entrada), sem cores.
+    logger: new ConsoleLogger({ json: true, colors: false }),
   });
+  configureApp(app);
   await app.listen(process.env.PORT ?? 3000);
 }
 void bootstrap();

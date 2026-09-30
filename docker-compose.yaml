@@ -1,43 +1,61 @@
+# Ambiente completo: `cp .env.example .env` e `docker compose up --build`.
+# App em http://localhost:8080 (nginx serve o frontend e faz proxy de /api).
 services:
   db:
     image: postgres:16-alpine
     container_name: innovation-db
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?defina POSTGRES_USER no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD no .env}
+      POSTGRES_DB: ${POSTGRES_DB:?defina POSTGRES_DB no .env}
     ports:
-      - "5432:5432"
+      # Exposto para o desenvolvimento local (backend fora do Docker e testes E2E).
+      - "${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
   backend:
-    build: ./backend
+    build:
+      context: ./backend
     container_name: innovation-backend
+    restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      NODE_ENV: production
       PORT: 3000
-      JWT_SECRET: ${JWT_SECRET}
-      AI_API_KEY: ${AI_API_KEY}
-      SEED: ${SEED}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET no .env}
+      JWT_EXPIRES_IN_SECONDS: ${JWT_EXPIRES_IN_SECONDS:-3600}
+      SEED: ${SEED:-false}
+      IDEA_SELF_REVIEW: ${IDEA_SELF_REVIEW:-false}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_TIMEOUT_MS: ${AI_TIMEOUT_MS:-}
+      AI_REPROCESS_LIMIT: ${AI_REPROCESS_LIMIT:-}
+      AI_INSIGHTS_CACHE_TTL_MS: ${AI_INSIGHTS_CACHE_TTL_MS:-}
     ports:
-      - "3000:3000"
+      # Opcional: acesso direto à API. O frontend usa a rede interna (backend:3000).
+      - "${BACKEND_PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy
+    # O healthcheck (GET /health, que testa o banco) está no Dockerfile.
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
     container_name: innovation-frontend
+    restart: unless-stopped
     ports:
-      - "8080:80"
+      - "${FRONTEND_PORT:-8080}:80"
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
 
 volumes:
   pgdata:

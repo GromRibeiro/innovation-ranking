@@ -8,14 +8,36 @@ Requisitos completos em `docs/REQUIREMENTS.md`. Leia antes de qualquer tarefa.
   Client gerado em `backend/src/generated/prisma` com `moduleFormat = "cjs"` e
   driver adapter `@prisma/adapter-pg`. Não editar arquivos gerados.
 - **Backend:** NestJS + TypeScript strict (`/backend`)
-- **Frontend:** React + Vite + TypeScript + Tailwind + TanStack Query (`/frontend`)
-- **Tailwind v4:** não existe tailwind.config. Os tokens semânticos (primary,
-  primary-dark, surface, ink, ink-muted, gold, silver, bronze) ficam no bloco
-  `@theme` de `frontend/src/index.css`. Nunca use cores soltas, só tokens.
-- **Infra:** Docker Compose com serviços `db`, `backend`, `frontend` (nginx)
+  - Validação: `class-validator` + `class-transformer` (ValidationPipe global).
+  - Auth mock: `@nestjs/jwt` (HS256) + `JwtAuthGuard`/`RolesGuard`; sem passport.
+  - IA: `@anthropic-ai/sdk` no `ClaudeProvider` (modelo via `AI_MODEL`, padrão
+    `claude-opus-5-5`), com fallback para o `HeuristicProvider`.
+  - Logs: `ConsoleLogger` do Nest em JSON, só com ids (sem lib de log).
+- **Frontend:** React 19 + Vite + TypeScript + Tailwind v4 + TanStack Query +
+  React Router (`/frontend`)
+  - **Headless UI** (`@headlessui/react`): Tabs, Dialog, Menu e Transition.
+    `<select>` nativo é mantido onde o mobile se sai melhor (mês/ano, filtros).
+  - **Ícones:** `@mui/icons-material`, estilo **Rounded**, importados um a um
+    (`@mui/icons-material/XxxRounded`) e sempre via o wrapper `components/ui/Icon`.
+    Os peers `@mui/material` e `@emotion/*` existem só por causa dos ícones: não
+    usar componentes MUI, `ThemeProvider` nem `sx`.
+  - **Gráficos:** shadcn/ui `chart` (Recharts) em `src/components/ui/chart.tsx`,
+    com `cn` (clsx + tailwind-merge) em `src/lib/utils.ts` e alias `@/`. Não rode
+    `shadcn init`: ele sobrescreve o `index.css`. Ao adicionar componentes, revise
+    o diff e troque classes do tema shadcn pelos nossos tokens. Componentes pesados
+    (ex.: `InsightsChart`) são carregados com `React.lazy`.
+- **Tailwind v4:** não existe tailwind.config. Os tokens semânticos ficam no bloco
+  `@theme` de `frontend/src/index.css`: primary, primary-dark, primary-soft,
+  surface, surface-muted, ink, ink-muted, line, danger(-soft), success(-soft),
+  warning(-soft), chart-1..5, gold, silver, bronze. Nunca use cores soltas, só tokens.
+- **Infra:** Docker Compose (`docker-compose.yaml`) com serviços `db`
+  (postgres:16-alpine), `backend` (multi-stage; entrypoint roda
+  `prisma migrate deploy` e o seed quando `SEED=true`) e `frontend` (build do Vite
+  servido por nginx, com proxy de `/api`). Variáveis em `.env` (modelo em `.env.example`).
 - **Testes:**
   - Backend: Jest (unitários) + Supertest (E2E)
-  - Frontend: Vitest + Testing Library + MSW (mock da API)
+  - Frontend: Vitest + Testing Library + MSW (mock da API); `ResizeObserver`
+    mockado no setup para o Recharts
 
 ## Arquitetura (regras obrigatórias)
 - Cada módulo do backend segue Controller → Service (caso de uso) → Repository.
@@ -71,8 +93,9 @@ Requisitos completos em `docs/REQUIREMENTS.md`. Leia antes de qualquer tarefa.
 ## Design (frontend)
 - Cores principais: azul (primária, `blue-600` / `blue-900`), branco (fundo),
   preto / `neutral-900` (texto).
-- Ouro, prata e bronze apenas nas medalhas do Top 3.
-- Usar tokens semânticos no tailwind.config: primary, surface, ink, gold, silver, bronze.
+- Ouro, prata e bronze apenas nas medalhas do Top 3 (nunca em gráficos).
+- Usar os tokens semânticos do `@theme` (ver Stack); gráficos usam `chart-1..5`.
+- Ícones decorativos com `aria-hidden`; botão só com ícone exige `aria-label`.
 - Mobile first; testar em 375px.
 
 ## Agentes
@@ -87,5 +110,5 @@ Requisitos completos em `docs/REQUIREMENTS.md`. Leia antes de qualquer tarefa.
 Ao concluir cada fase, adicione uma entrada em `docs/AI_USAGE.md` com:
 - o que foi pedido;
 - o que foi gerado;
-- o que precisou de correção humana;
+- a revisão e validação feitas pelo desenvolvedor;
 - a cobertura de testes atingida.
